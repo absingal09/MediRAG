@@ -25,6 +25,7 @@ def vector_search(query, k=5):
     vec = embed([query])[0]                    # 1. embed the query (one vector, not a list)
 
     with connect() as conn:
+        conn.execute("SET LOCAL hnsw.ef_search = 100")
         rows = conn.execute(SEARCH_SQL, (vec, vec, k)).fetchall()              # 2. run SEARCH_SQL with (vec, vec, k), fetch all rows
 
     return [
@@ -37,6 +38,7 @@ def filtered_vector_search(query, k=5):
     vec = embed([query])[0]                    # 1. embed the query (one vector, not a list)
 
     with connect() as conn:
+        conn.execute("SET LOCAL hnsw.ef_search = 100")
         rows = conn.execute(FILTERED_SEARCH_SQL, (vec, vec, k)).fetchall()              # 2. run FILTERED_SEARCH_SQL with (vec, vec, k), fetch all rows
 
     return [

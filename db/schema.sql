@@ -16,3 +16,12 @@ CREATE TABLE IF NOT EXISTS chunks (
     content     TEXT NOT NULL,
     embedding   VECTOR(384) NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
+ON chunks USING hnsw (embedding vector_cosine_ops)
+WITH (m = 16, ef_construction = 64);
+
+CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw_filtered
+ON chunks USING hnsw (embedding vector_cosine_ops)
+WITH (m = 16, ef_construction = 64)
+WHERE char_length(trim(content)) >= 30;
