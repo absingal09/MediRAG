@@ -5,8 +5,6 @@ with streamed answers, interactive PDF citations and passage highlighting.
 Evaluated across **90 questions**; **82.5% answer correctness** on the latest
 50-question supplementary test (33/40 answerable; 10/10 correct refusals).
 
-> Work in progress. A guideline lookup tool, not medical advice.
-
 ## Demo
 
 Ask a question, read the cited answer, and check the highlighted passage in the original PDF.
@@ -25,7 +23,7 @@ flowchart TD
         PDFs["14 ICMR PDFs"] --> Extract["PyMuPDF extraction"]
         Extract --> Chunk["Page-bound chunks: up to 600 characters"]
         Chunk --> Embed["MiniLM embeddings: 384 dimensions"]
-        Embed --> DB[("Supabase PostgreSQL + pgvector")]
+        Embed --> DB[("Supabase PostgreSQL + pgvector · HNSW index")]
     end
 
     subgraph Answering["Live question answering"]
@@ -33,7 +31,7 @@ flowchart TD
         API --> Cache{"Answer cached?"}
         Cache -- Yes --> Final["Final answer or refusal"]
         Cache -- No --> Query["Embed question"]
-        Query --> Retrieve["Vector search: top 20"]
+        Query --> Retrieve["HNSW vector search: top 20"]
         DB --> Retrieve
         Retrieve --> Rerank["Cross-encoder: keep top 5"]
         Rerank --> Prompt["Question + numbered passages"]
@@ -81,7 +79,7 @@ Open http://127.0.0.1:5173/. See `frontend/README.md` for details.
 | `docs/BUILD_LOG.md` | What was built, in order, and why |
 | `data/pdfs/` | 14 ICMR STW PDFs |
 | `data/sources.csv` | Official URL and edition of each PDF |
-| `db/schema.sql` | Tables |
+| `db/schema.sql` | Tables and HNSW vector indexes |
 | `app/` | API code |
 | `scripts/` | Ingestion and inspection scripts |
 | `evals/questions.yaml` | 40 eval questions (30 dev, 10 held-out) |
@@ -107,9 +105,20 @@ review of all outputs. Seven false refusals lacked complete retrieved evidence.
 This same-corpus supplementary score is separate from the earlier held-out
 result; it is not a matched before/after gain or independent clinical validation.
 
-Deployed retrieval: vector top 20 → cross-encoder reranking → top 5.
+Deployed retrieval: HNSW vector search (cosine, `ef_search = 100`) top 20 →
+cross-encoder reranking → top 5.
 Page-level hits do not establish complete evidence. See
 [original evaluations](evals/results.md) and [fresh 50 results](evals/fresh50/results.md).
+
+### HNSW indexing
+
+HNSW indexes (`m = 16`, `ef_construction = 64`) were added on `chunks.embedding`
+after the evaluations above: one full index and one partial index for the
+length-filtered query. Dev retrieval was re-run afterwards: MRR@5 stayed at
+0.907 (vector) and 0.944 (reranked), Hit@5 stayed 27/27, and top-20 recall
+against exact search was 20/20 on 10 test chunks. At 494 chunks the speedup is
+negligible; the indexes prepare the system for a larger corpus. Answer
+correctness was not re-run, because retrieval results are unchanged.
 
 ## Status
 
@@ -125,6 +134,7 @@ Page-level hits do not establish complete evidence. See
 - [x] Dev baseline adjudication
 - [x] Held-out evaluation after tuning
 - [x] Frozen 50-question supplementary evaluation
+- [x] HNSW indexing for vector search
 
 ## Deferred tasks
 

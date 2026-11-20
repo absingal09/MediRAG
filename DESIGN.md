@@ -41,14 +41,31 @@ documents(id, name, source_url, edition, pages)
 chunks(id, document_id, page_no, heading, content, embedding vector(384))
 ```
 
-Chunks reference documents with cascading deletion. Exact vector search is
-used at the current corpus size; HNSW is deferred until measured need.
+Chunks reference documents with cascading deletion.
+
+Two HNSW indexes on `chunks.embedding` (cosine, `m = 16`,
+`ef_construction = 64`), defined in `db/schema.sql`:
+- a full index, used by plain vector search;
+- a partial index (`WHERE char_length(trim(content)) >= 30`), used by the
+  length-filtered search. A partial index is only used when the query repeats
+  its `WHERE` exactly.
+
+The planner picks them automatically when the query orders by `<=>` (the
+operator must match the index's `vector_cosine_ops`). Each query sets
+`hnsw.ef_search = 100`, above the default of 40 and well above the 20
+candidates retrieved. At 494 chunks the speedup is negligible and exact
+search was sufficient; HNSW was added to prepare for a larger corpus.
+Checked against exact search: top-20 recall 20/20 on 10 test chunks, and dev
+retrieval metrics unchanged.
 
 ## Retrieval
 
 - Embed the question with the same model.
-- Retrieve the **top 5** chunks ordered by cosine distance (`<=>`).
+- Retrieve candidates ordered by cosine distance (`<=>`) using the HNSW index.
 - Displayed similarity = `1 − cosine distance`.
+
+HNSW search is approximate. Recall against exact search is the check to repeat
+after corpus growth or any change to the index settings.
 
 Known weaknesses: exact drug names/doses can be missed, tiny fragments rank
 highly, and correct page retrieval does not guarantee complete evidence.
@@ -58,11 +75,11 @@ Completed pipeline experiments, measured one at a time:
    useful evidence regressed despite slightly higher page-level MRR.
 2. Excluding chunks under 30 characters: not adopted; answer gains were
    not attributable to filtering in the single saved run.
-3. Cross-encoder reranking: selected for frozen evaluation. Original vector
-   search retrieves 20; `cross-encoder/ms-marco-MiniLM-L6-v2` on CPU scores
+3. Cross-encoder reranking: selected for frozen evaluation. Vector search
+   retrieves 20; `cross-encoder/ms-marco-MiniLM-L6-v2` on CPU scores
    question + content pairs and keeps 5, without a score threshold.
 
-The deployed app uses vector top 20 → cross-encoder reranking → top 5,
+The deployed app uses HNSW vector top 20 → cross-encoder reranking → top 5,
 with inference `batch_size=1` to reduce temporary memory use.
 Alternative chunk sizes were not tested. No model weights were fine-tuned.
 
@@ -139,6 +156,10 @@ answerable questions; **2/2 correct refusals**, **3/8 false refusals**.
 Held-out hit@5 was 8/8, MRR@5 1.000, mean page coverage 93.8% and
 all-required-pages@5 7/8. Wording caveats and failures are recorded in
 `evals/heldout_answer_review.md`; raw judge results remain preserved.
+
+After HNSW indexing, dev retrieval was re-run: hit@5 27/27 and MRR@5 0.907
+(vector) and 0.944 (reranked), identical to the earlier results. Answer
+correctness was not re-run because retrieval output is unchanged.
 
 Page-level scores can overstate performance because most PDFs have one page.
 Change one retrieval component at a time and record every result.

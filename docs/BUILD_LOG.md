@@ -119,7 +119,7 @@ How ingest works:
 - Any chunk over 256 tokens **raises an error** instead of being silently truncated.
 - Everything runs in one transaction: if anything fails, nothing changes (the wipe is rolled back too).
 - Adding a PDF = add it to `data/pdfs/` **and** a row to `data/sources.csv`, then re-run.
-- No HNSW index: exact search is enough at ~500 chunks (see DESIGN.md).
+- No HNSW index at this point: exact search is enough at ~500 chunks (added later, see Phase 22).
 
 ### Bugs hit and what they taught
 - **Character estimate was wrong:** 800 chars was assumed ≈ 200 tokens, but the real max was 265 (> 256).
@@ -549,3 +549,28 @@ How ingest works:
   runner: `scripts/eval_fresh50.py`. Total evaluation coverage: **90 questions**.
 - Supplementary same-corpus score, not a replacement for the old held-out result
   or independent clinical validation.
+
+## Phase 22 – HNSW vector indexes (Nov 20)
+
+| File / config | What |
+|---|---|
+| Supabase SQL Editor | Created two HNSW indexes on `chunks.embedding` (cosine, `m = 16`, `ef_construction = 64`): one full, one partial (`WHERE char_length(trim(content)) >= 30`) for the length-filtered search. |
+| `db/schema.sql` | Added both `CREATE INDEX IF NOT EXISTS` statements so a fresh database gets them. |
+| `app/search.py` | Sets `hnsw.ef_search = 100` per query with `SET LOCAL`, inside a transaction. |
+| `scripts/test_hnsw.py` | Runs both search functions on a test query: result count, timing, top hits. |
+
+### Results
+- `EXPLAIN ANALYZE`: planner chose `Index Scan using chunks_embedding_hnsw_filtered`.
+- Recall against exact search (`enable_indexscan = off`): **20/20** on 10 test chunks.
+- Dev retrieval unchanged: hit@5 27/27, MRR@5 **0.907** (vector) and **0.944** (reranked).
+- Answer correctness not re-run, since retrieval results are identical.
+- No retrieval tuning; held-out untouched.
+
+### What it taught
+- The planner picks the index on its own; no query change was needed. It only
+  works if the query operator (`<=>`) matches the index operator class
+  (`vector_cosine_ops`), and a partial index needs the same `WHERE` as the query.
+- `ef_search` is a per-query setting; `m` and `ef_construction` are fixed when
+  the index is built.
+- At 494 chunks the speedup is negligible. This prepares for a larger corpus and
+  supersedes the "no HNSW index" decision in Phase 4.
